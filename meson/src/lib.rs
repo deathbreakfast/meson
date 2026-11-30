@@ -191,7 +191,7 @@
 //! via [`FileBytes::get_file_bytes`] at once; with it on, read them through
 //! [`get_available_file_bytes`] after the scan marks the row Available.
 //! Invalid extensions return [`FileUploadError::InvalidExtension`]. When put
-//! succeeds and Valence create fails, the blob may remain (orphan). If the scan
+//! succeeds and the row can't be built or created, Meson deletes the blob again. If the scan
 //! can't be enqueued (no Boson, no adapter), create still succeeds and the row
 //! stays Pending; Meson logs `outcome="scan_enqueue_failed"` or
 //! `outcome="no_scan_adapter"` under target `meson.file_upload`.
