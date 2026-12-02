@@ -120,7 +120,14 @@ async fn build_file(
         status,
         meta.uploaded_by,
         uploaded_at,
+        None,
     )?)
+}
+
+/// The scan worker stamps `scanned_at` when it commits a verdict.
+fn assert_scanned_after_upload(row: &E2eMesonFile) {
+    let scanned_at = row.scanned_at().expect("scanned_at set by the scan worker");
+    assert!(scanned_at >= row.uploaded_at(), "scanned before upload");
 }
 
 fn reset_scan_env() {
@@ -140,6 +147,7 @@ async fn create_with_bytes_enqueues_scan_and_promotes_happy() {
         .await
         .expect("create");
     assert_eq!(created.file_status(), &FileFileStatus::PendingVirusScan);
+    assert_eq!(created.scanned_at(), None);
     let id = bare(&created);
     let key = created.storage_path().clone();
     assert_eq!(
@@ -151,6 +159,7 @@ async fn create_with_bytes_enqueues_scan_and_promotes_happy() {
 
     let row = reload(&h.system, &id).await;
     assert_eq!(row.file_status(), &FileFileStatus::Available);
+    assert_scanned_after_upload(&row);
     assert_eq!(
         installed_blob_store().unwrap().get(&key).await.unwrap(),
         b"clean-bytes"
@@ -202,11 +211,13 @@ async fn create_with_bytes_infected_quarantines_sad() {
         .expect("create");
     let id = bare(&created);
     let key = created.storage_path().clone();
+    assert_eq!(created.scanned_at(), None);
 
     assert_eq!(drain(&h.worker).await, 1);
 
     let row = reload(&h.system, &id).await;
     assert_eq!(row.file_status(), &FileFileStatus::Quarantined);
+    assert_scanned_after_upload(&row);
     assert!(matches!(
         installed_blob_store().unwrap().get(&key).await,
         Err(FileStoreError::NotFound)
@@ -274,6 +285,7 @@ async fn scan_off_create_does_not_enqueue() {
         .await
         .expect("create");
     assert_eq!(created.file_status(), &FileFileStatus::Available);
+    assert_eq!(created.scanned_at(), None);
     assert_eq!(h.boson.count_jobs(None).await.unwrap(), 0);
     assert!(!h.worker.try_run_next().await);
     reset_scan_env();
