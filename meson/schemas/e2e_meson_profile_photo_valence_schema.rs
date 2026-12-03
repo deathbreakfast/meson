@@ -6,7 +6,7 @@ valence_schema! {
     E2eMesonProfilePhoto {
         repository: "https://github.com/unified-field-dev/meson",
         table: "e2e_meson_profile_photo",
-        version: "0.1.0",
+        version: "0.2.0",
         database: crate::embedded_surreal::DEFAULT_STORAGE,
         description: "Meson ProfilePhoto-as-File fixture (tests only)",
 

@@ -6,7 +6,7 @@ valence_schema! {
     E2eMesonOwnedFile {
         repository: "https://github.com/unified-field-dev/meson",
         table: "e2e_meson_owned_file",
-        version: "0.1.0",
+        version: "0.2.0",
         database: crate::embedded_surreal::DEFAULT_STORAGE,
         description: "Meson File fixture an uploader can delete (tests only)",
 

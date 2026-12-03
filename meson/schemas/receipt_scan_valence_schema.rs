@@ -6,7 +6,7 @@ valence_schema! {
     ReceiptScan {
         repository: "https://github.com/unified-field-dev/meson",
         table: "receipt_scan",
-        version: "0.1.0",
+        version: "0.2.0",
         database: crate::embedded_surreal::DEFAULT_STORAGE,
         description: "Uploaded receipt image (Meson teaching example)",
 

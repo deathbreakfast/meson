@@ -6,6 +6,10 @@
 // implementor gets a single-column index on it from typed-table sync. The trait
 // DSL can't declare composite, DESC, `lower(file_name)` or Postgres `pg_trgm`
 // GIN indexes yet; those wait on a Valence index-declaration change.
+//
+// Adding or changing a field here changes every implementor's stored layout:
+// bump `version` in each schema that declares `traits: [File]`, or Valence's
+// boot sync skips the table and the column is never added.
 
 use valence::prelude::*;
 
