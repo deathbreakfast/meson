@@ -410,6 +410,7 @@ impl FileUpload for crate::generated::E2eMesonFile {
             file_status,
             meta.uploaded_by,
             uploaded_at,
+            None,
         )
         .map_err(FileUploadError::Valence)
     }
@@ -435,6 +436,7 @@ impl FileUpload for crate::generated::E2eMesonProfilePhoto {
             file_status,
             meta.uploaded_by,
             uploaded_at,
+            None,
         )
         .map_err(FileUploadError::Valence)
     }
@@ -458,6 +460,7 @@ impl FileUpload for crate::generated::ReceiptScan {
             file_status,
             meta.uploaded_by,
             uploaded_at,
+            None,
         )
         .map_err(FileUploadError::Valence)
     }

@@ -147,8 +147,10 @@
 //! Scanning is on unless `MESON_VIRUS_SCAN=off`. With it on, the bytes go to the
 //! quarantine store, the row starts `PendingVirusScan`, and Meson enqueues
 //! `meson_virus_scan` for it. Readers wait for Available
-//! ([Wait until File Available](#wait-until-file-available)). With it off, the
-//! row is `Available` right away and nothing is enqueued.
+//! ([Wait until File Available](#wait-until-file-available)). When the scan
+//! promotes or quarantines the file it also sets `scanned_at`. With it off, the
+//! row is `Available` right away, nothing is enqueued, and `scanned_at` stays
+//! null.
 //!
 //! Prerequisites: [`install_blob_store`] (plus [`install_quarantine_store`] when
 //! scanning is on); a File model that implements [`FileUpload`] (teaching type
