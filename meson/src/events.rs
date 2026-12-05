@@ -4,7 +4,7 @@
 #[cfg(feature = "photon")]
 #[photon::topic(name = "meson.file.updated", keyed_by = "user_id")]
 pub struct FileUpdated {
-    /// Session user key (`auth = "user"` WS).
+    /// Session user key (`auth = "user", key = "self"` WS).
     pub user_id: String,
     /// Bare File id.
     pub file_id: String,
