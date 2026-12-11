@@ -137,3 +137,9 @@ photon-leptos = { git = "https://github.com/unified-field-dev/photon-leptos", br
 higgs = { git = "https://github.com/unified-field-dev/higgs", branch = "main", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["ws"] }
 
+
+# Temporary: photon-leptos live-collab gates (`key = "self"`) until it lands on unified-field-dev.
+[patch."https://github.com/unified-field-dev/photon-leptos"]
+photon-leptos = { git = "https://github.com/deathbreakfast/photon-leptos", branch = "live-collab-policy-goals" }
+photon-leptos-macros = { git = "https://github.com/deathbreakfast/photon-leptos", branch = "live-collab-policy-goals" }
+photon-axum = { git = "https://github.com/deathbreakfast/photon-leptos", branch = "live-collab-policy-goals" }
