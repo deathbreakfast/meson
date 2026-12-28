@@ -45,7 +45,7 @@ fn require_system(v: &Valence, what: &str) -> valence::Result<()> {
     if v.is_system() {
         Ok(())
     } else {
-        Err(Error::Validation(format!(
+        Err(Error::Privacy(format!(
             "{what} across every owner is for jobs that started as System"
         )))
     }
@@ -55,8 +55,8 @@ fn require_system(v: &Valence, what: &str) -> valence::Result<()> {
 ///
 /// # Errors
 ///
-/// [`Error::Validation`] when `owner` is `None` and the actor isn't System, or when the
-/// total overflows `i64`; otherwise Valence query failures.
+/// [`Error::Privacy`] when `owner` is `None` and the actor isn't System;
+/// [`Error::Validation`] when the total overflows `i64`; otherwise Valence query failures.
 pub async fn storage_summary(
     v: &Valence,
     purpose: DataUsePurpose,
@@ -88,8 +88,8 @@ pub async fn storage_summary(
 ///
 /// # Errors
 ///
-/// [`Error::Validation`] when the actor isn't System, or when a total overflows `i64`;
-/// otherwise Valence query failures.
+/// [`Error::Privacy`] when the actor isn't System; [`Error::Validation`] when a total
+/// overflows `i64`; otherwise Valence query failures.
 pub async fn storage_by_owner(
     v: &Valence,
     purpose: DataUsePurpose,

@@ -438,11 +438,11 @@ async fn meson_storage_summary_matches_scan() {
     // Totals across owners are for System jobs only.
     assert!(matches!(
         storage_summary(&owner_v, storage_purpose(), None).await,
-        Err(valence::Error::Validation(_))
+        Err(valence::Error::Privacy(_))
     ));
     assert!(matches!(
         storage_by_owner(&owner_v, storage_purpose()).await,
-        Err(valence::Error::Validation(_))
+        Err(valence::Error::Privacy(_))
     ));
 }
 

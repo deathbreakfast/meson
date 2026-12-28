@@ -1,134 +1,15 @@
-//! Owner-scoped reads over every File table: one file by id, type-ahead names, and
-//! keyset-paged lists with filter counts for My Files.
-//!
-//! Each call runs one query per File table through [`FileQueryAll`], so Valence's read
-//! privacy still applies to every row, and each table can use its own indexes.
-//!
-//! # Paging
-//!
-//! [`FileQueryAll::page`] returns one page of an owner's files across every File table.
-//! Each table is read with its own query, ordered by the sort field and then `id`, and
-//! the results are merged by sort key, table name and id. The next page starts after
-//! the last row through a keyset cursor (`(sort > x) OR (sort = x AND id > y)`), never
-//! OFFSET, so page 200 costs about the same as page 1.
-//!
-//! ```no_run
-//! use meson::generated::{FileFileStatus, FileQueryAll};
-//! use meson::query_page::{FileCountField, FilePageQuery, FileSortField};
-//! # async fn demo(v: &valence::Valence, owner: valence::RecordId) -> valence::Result<()> {
-//! let list = valence::use_!(r"When you open **My Files**, Meson loads **one page of your files** (name, type, size, status and upload time) so you can browse them, largest first.");
-//! let mut query = FilePageQuery::new(owner);
-//! query.sort = FileSortField::Size;
-//! query.filters.statuses = vec![FileFileStatus::Available];
-//! let page = FileQueryAll::page(v, list, query.clone()).await?;
-//! if let Some(cursor) = page.next_cursor {
-//!     query.cursor = Some(cursor);
-//!     let _next = FileQueryAll::page(v, list, query.clone()).await?;
-//! }
-//! let counts = valence::use_!(r"**My Files** counts **your files by type** so each filter shows how many files it would leave.");
-//! let _by_type = query.counts_by(v, counts, FileCountField::MimePrefix).await?;
-//! # Ok(())
-//! # }
-//! ```
+//! Keyset-paged File lists and filter counts; see the [parent module](super).
 
+use super::{file_tables, owned_table_query};
 use crate::generated::{FileFields, FileFileStatus, FileModel, FileQueryAll};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use valence::{
     DataUsePurpose, DateTimePredicate, Error, IntPredicate, KeysetValue, QueryCore, RecordId,
     RecordPredicate, SortDirection, StringPredicate, Valence, WhereClause,
 };
-
-/// Most names [`suggest_names`] returns.
-pub const MAX_NAME_SUGGESTIONS: usize = 10;
-
-/// Rows read per table while collecting distinct suggestions.
-const SUGGEST_ROWS_PER_TABLE: u32 = 50;
-
-/// Every table that implements File, from the trait registry.
-pub fn file_tables() -> Vec<String> {
-    valence::TraitRegistry::global()
-        .tables_for_trait("File")
-        .into_iter()
-        .map(|t| t.to_string())
-        .collect()
-}
-
-/// Owner-scoped File query over one table.
-pub(crate) fn owned_table_query<'a>(
-    base: &FileQueryAll<'a>,
-    table: &str,
-    owner: &RecordId,
-) -> FileQueryAll<'a> {
-    let (mut core, v) = base.clone().into_parts();
-    core.table = table.to_string();
-    FileQueryAll::from_parts(core, v).where_uploaded_by(RecordPredicate::Equals(owner.clone()))
-}
-
-/// Load one of `owner`'s files by its full id (`table:id`), reading only that id's table.
-///
-/// Returns `None` when the row is missing, belongs to someone else, is hidden by the
-/// table's read policy, or the id's table isn't a File table. Callers should answer all of
-/// those the same way, so a foreign id never reveals that it exists.
-///
-/// # Errors
-///
-/// Valence query failures.
-pub async fn get_by_id(
-    v: &Valence,
-    purpose: DataUsePurpose,
-    owner: &RecordId,
-    id: &RecordId,
-) -> valence::Result<Option<FileModel>> {
-    if !file_tables().iter().any(|t| t == id.table()) {
-        return Ok(None);
-    }
-    let base = FileQueryAll::query(v, purpose);
-    let (core, v) = owned_table_query(&base, id.table(), owner).into_parts();
-    let core = core.where_string(
-        "id".to_string(),
-        StringPredicate::Equals(id.id().to_string()),
-    );
-    FileQueryAll::from_parts(core, v).first().await
-}
-
-/// File names of `owner`'s files that start with `prefix`, for type-ahead.
-///
-/// Returns at most `limit` distinct names (capped at [`MAX_NAME_SUGGESTIONS`]), sorted.
-/// An empty prefix returns nothing. Matching is case-insensitive for ASCII on SQLite and
-/// case-sensitive on Postgres.
-///
-/// # Errors
-///
-/// Valence query failures.
-pub async fn suggest_names(
-    v: &Valence,
-    purpose: DataUsePurpose,
-    owner: &RecordId,
-    prefix: &str,
-    limit: usize,
-) -> valence::Result<Vec<String>> {
-    let limit = limit.min(MAX_NAME_SUGGESTIONS);
-    if prefix.is_empty() || limit == 0 {
-        return Ok(Vec::new());
-    }
-    let base = FileQueryAll::query(v, purpose);
-    let mut names = BTreeSet::new();
-    for table in file_tables() {
-        let rows = owned_table_query(&base, &table, owner)
-            .where_file_name(StringPredicate::StartsWith(prefix.to_string()))
-            .order_by_file_name(valence::SortDirection::Asc)
-            .limit(SUGGEST_ROWS_PER_TABLE)
-            .await?;
-        names.extend(rows.into_iter().map(|row| {
-            use crate::generated::FileFields;
-            row.file_name().clone()
-        }));
-    }
-    Ok(names.into_iter().take(limit).collect())
-}
 
 /// Most rows one [`FileQueryAll::page`] call returns.
 pub const MAX_PAGE_LIMIT: u32 = 200;
@@ -462,6 +343,43 @@ fn table_order(a: &str, b: &str, dir: SortDirection) -> Ordering {
     }
 }
 
+/// Constrain `core`, a query over `table`, to rows that sort after `cursor`.
+///
+/// The page orders rows by sort key, then table name, then id, all in `dir`. In the
+/// cursor's own table that is a keyset on (sort field, id). A table that sorts after the
+/// cursor's also gets the rows that tie on the sort key, and one that sorts before it
+/// doesn't. Returns `None` when nothing in `table` can follow the cursor (a table sort
+/// past this table).
+fn resume_after(
+    core: QueryCore,
+    table: &str,
+    cursor: &PageCursor,
+    column: Option<&str>,
+    dir: SortDirection,
+) -> Option<QueryCore> {
+    let bounds = column.and_then(|col| cursor.key.past_and_tie(col, dir));
+    Some(match table_order(table, &cursor.table, dir) {
+        Ordering::Equal => {
+            let last = RecordId::new(table, cursor.id.clone());
+            match (column, cursor.key.keyset_value()) {
+                (Some(col), Some(value)) => core.after(col, value, last, dir),
+                _ => core.where_record(
+                    "id".to_string(),
+                    match dir {
+                        SortDirection::Asc => RecordPredicate::GreaterThan(last),
+                        SortDirection::Desc => RecordPredicate::LessThan(last),
+                    },
+                ),
+            }
+        }
+        Ordering::Greater => match bounds {
+            Some((past, tie)) => core.where_any(vec![vec![past], vec![tie]]),
+            None => core,
+        },
+        Ordering::Less => core.where_any(vec![vec![bounds?.0]]),
+    })
+}
+
 impl FileQueryAll<'_> {
     /// One page of `query.owner`'s files across every File table.
     ///
@@ -499,37 +417,13 @@ impl FileQueryAll<'_> {
             let core = filtered_core(v, purpose, &table, &query.owner, &query.filters, None);
             total += count_rows(core.clone(), v, purpose).await?;
 
-            let mut core = core;
-            if let Some(c) = &cursor {
-                match table_order(&table, &c.table, dir) {
-                    Ordering::Equal => {
-                        let last = RecordId::new(table.clone(), c.id.clone());
-                        core = match (column, c.key.keyset_value()) {
-                            (Some(col), Some(value)) => core.after(col, value, last, dir),
-                            _ => core.where_record(
-                                "id".to_string(),
-                                match dir {
-                                    SortDirection::Asc => RecordPredicate::GreaterThan(last),
-                                    SortDirection::Desc => RecordPredicate::LessThan(last),
-                                },
-                            ),
-                        };
-                    }
-                    // This table sorts after the cursor's: ties on the sort key come next.
-                    Ordering::Greater => {
-                        if let Some((past, tie)) =
-                            column.and_then(|col| c.key.past_and_tie(col, dir))
-                        {
-                            core = core.where_any(vec![vec![past], vec![tie]]);
-                        }
-                    }
-                    // This table sorts before the cursor's: its ties were already paged.
-                    Ordering::Less => match column.and_then(|col| c.key.past_and_tie(col, dir)) {
-                        Some((past, _)) => core = core.where_any(vec![vec![past]]),
-                        None => continue,
-                    },
-                }
-            }
+            let mut core = match &cursor {
+                Some(c) => match resume_after(core, &table, c, column, dir) {
+                    Some(core) => core,
+                    None => continue,
+                },
+                None => core,
+            };
             if let Some(col) = column {
                 core = core.order_by(col.to_string(), dir);
             }
