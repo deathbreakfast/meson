@@ -47,6 +47,11 @@
 //! - **File lookup** — Load one of the owner's files by its full id with
 //!   [`get_by_id`] (reads only that id's table), and offer type-ahead names with
 //!   [`suggest_names`]. [Get started](#look-up-one-file)
+//! - **Paged file lists** — [`generated::FileQueryAll::page`] pages an owner's files
+//!   across every File table with keyset cursors, filters and six sorts;
+//!   [`FilePageQuery::counts_by`] counts them per table, type or status, and
+//!   [`storage_summary`] / [`storage_by_owner`] total their bytes.
+//!   [Get started](#page-an-owners-files)
 //! - **File apps** — Each File table names its app ("Finance") and can refuse a
 //!   delete through [`FileApp`] and [`register_file_app!`], written next to the
 //!   schema. Read names with [`display_app_name`]. [Get started](#register-a-file-app)
@@ -521,9 +526,18 @@
 //! }
 //! ```
 //!
-//! Paged lists, filter counts and storage totals wait on Valence features
-//! (greater-than on strings, privacy-aware counts and sums); until then list with
-//! [`generated::FileQueryAll`].
+//! # Page an owner's files
+//!
+//! [`generated::FileQueryAll::page`] takes a [`FilePageQuery`] (owner, up to
+//! [`MAX_PAGE_LIMIT`] rows, [`FileFilters`], a [`FileSortField`] and direction) and
+//! returns a [`FilePage`] with the rows, the matching total and a cursor for the next
+//! page. It reads each File table with its own keyset query, so deep pages cost the
+//! same as the first. [`FilePageQuery::counts_by`] counts the same rows per table,
+//! MIME type prefix or status for filter menus. [`storage_summary`] totals one owner's
+//! files and bytes; totals across every owner, and [`storage_by_owner`], are for jobs
+//! that started as System. Every page, count and total runs under Valence read
+//! privacy. The File trait declares the owner-scoped indexes these reads use.
+//! See [`query_page`] for an example.
 //!
 //! # Register a File app
 //!
@@ -611,6 +625,7 @@ pub mod query_page;
 pub mod readiness;
 pub mod scan;
 mod scan_kickoff;
+pub mod storage_summary;
 pub mod virus_scan_config;
 pub mod zip;
 
@@ -665,7 +680,10 @@ pub use generated::{
 pub use ownership::{find_file_in_owned_rows, is_uploaded_by};
 pub use preview::{preview_kind, PreviewKind};
 pub use promote::{promote_to_available, PromoteError};
-pub use query_page::{file_tables, get_by_id, suggest_names, MAX_NAME_SUGGESTIONS};
+pub use query_page::{
+    file_tables, get_by_id, suggest_names, FileCount, FileCountField, FileFilters, FilePage,
+    FilePageQuery, FileSortField, DEFAULT_PAGE_LIMIT, MAX_NAME_SUGGESTIONS, MAX_PAGE_LIMIT,
+};
 pub use readiness::{
     ensure_readable_for_processing, get_available_file_bytes, wait_until_available,
     wait_until_available_object, ReadinessError,
@@ -677,6 +695,7 @@ pub use scan::{
 };
 #[cfg(feature = "scanner-clamav")]
 pub use scan::{parse_clamd_response, ClamAvConfigError, ClamAvScanner};
+pub use storage_summary::{storage_by_owner, storage_summary, OwnerStorage, StorageSummary};
 pub use virus_scan_config::virus_scan_enabled;
 
 /// Paths [`register_file_app!`] expands to. Not part of the public API.

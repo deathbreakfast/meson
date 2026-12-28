@@ -3,9 +3,10 @@
 // Soft uploaded_by → user (codegen stub model) so Meson depends on Valence only.
 //
 // Indexes: every field My Files filters or sorts on is `indexed: true`, so each
-// implementor gets a single-column index on it from typed-table sync. The trait
-// DSL can't declare composite, DESC, `lower(file_name)` or Postgres `pg_trgm`
-// GIN indexes yet; those wait on a Valence index-declaration change.
+// implementor gets a single-column index on it from typed-table sync. The
+// `indexes:` block adds the owner-scoped composites My Files pages and counts
+// over, and a Postgres `pg_trgm` GIN index for name search (created only when
+// the extension is installed; SQLite skips it). Every implementor inherits them.
 
 use valence::prelude::*;
 
@@ -45,6 +46,14 @@ valence_trait_schema! {
                 // User type at runtime.
                 model: "crate::generated::E2eMesonSoftUser",
             },
+        ],
+        indexes: [
+            owner_recent: { columns: [uploaded_by, uploaded_at desc, id] },
+            owner_status: { columns: [uploaded_by, file_status] },
+            owner_size: { columns: [uploaded_by, size_bytes desc] },
+            owner_name_ci: { columns: [uploaded_by, lower(file_name)] },
+            owner_mime: { columns: [uploaded_by, mime_type] },
+            name_trgm: { columns: [file_name], method: trigram },
         ],
     }
 }
