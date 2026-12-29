@@ -1,7 +1,42 @@
-//! Owner-scoped single-file and type-ahead reads over every File table.
+//! Owner-scoped reads over every File table: one file by id, type-ahead names, and
+//! keyset-paged lists with filter counts for My Files.
 //!
 //! Each call runs one query per File table through [`FileQueryAll`], so Valence's read
 //! privacy still applies to every row, and each table can use its own indexes.
+//!
+//! # Paging
+//!
+//! [`FileQueryAll::page`] returns one page of an owner's files across every File table.
+//! Each table is read with its own query, ordered by the sort field and then `id`, and
+//! the results are merged by sort key, table name and id. The next page starts after
+//! the last row through a keyset cursor (`(sort > x) OR (sort = x AND id > y)`), never
+//! OFFSET, so page 200 costs about the same as page 1.
+//!
+//! ```no_run
+//! use meson::generated::{FileFileStatus, FileQueryAll};
+//! use meson::query_page::{FileCountField, FilePageQuery, FileSortField};
+//! # async fn demo(v: &valence::Valence, owner: valence::RecordId) -> valence::Result<()> {
+//! let list = valence::use_!(r"When you open **My Files**, Meson loads **one page of your files** (name, type, size, status and upload time) so you can browse them, largest first.");
+//! let mut query = FilePageQuery::new(owner);
+//! query.sort = FileSortField::Size;
+//! query.filters.statuses = vec![FileFileStatus::Available];
+//! let page = FileQueryAll::page(v, list, query.clone()).await?;
+//! if let Some(cursor) = page.next_cursor {
+//!     query.cursor = Some(cursor);
+//!     let _next = FileQueryAll::page(v, list, query.clone()).await?;
+//! }
+//! let counts = valence::use_!(r"**My Files** counts **your files by type** so each filter shows how many files it would leave.");
+//! let _by_type = query.counts_by(v, counts, FileCountField::MimePrefix).await?;
+//! # Ok(())
+//! # }
+//! ```
+
+mod paging;
+
+pub use paging::{
+    FileCount, FileCountField, FileFilters, FilePage, FilePageQuery, FileSortField,
+    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT,
+};
 
 use crate::generated::{FileModel, FileQueryAll};
 use std::collections::BTreeSet;
@@ -23,7 +58,7 @@ pub fn file_tables() -> Vec<String> {
 }
 
 /// Owner-scoped File query over one table.
-fn owned_table_query<'a>(
+pub(crate) fn owned_table_query<'a>(
     base: &FileQueryAll<'a>,
     table: &str,
     owner: &RecordId,
