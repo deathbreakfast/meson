@@ -654,7 +654,7 @@ pub use crate::zip::{
 pub use backend::LocalDiskBlobStore;
 pub use backend::{
     blob_store_from_env, blob_stores_from_env, BlobStoreConfigError, BlobStoreLayout,
-    FileByteBackend, FileStoreError,
+    FileByteBackend, FileStoreError, ObjectReader,
 };
 #[cfg(feature = "backend-rustfs")]
 pub use backend::{RustFsBlobStore, DEFAULT_RUSTFS_REGION};
