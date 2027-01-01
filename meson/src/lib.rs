@@ -584,7 +584,9 @@
 //! `meson_zip_files` Boson task (feature `scan-boson`), running as the same actor,
 //! into the available store under [`zip_object_key`]; it publishes Photon
 //! `meson.zip.ready` (feature `photon`) with an expiry [`ZIP_LINK_TTL_HOURS`] hours
-//! out. Serving that object to its owner, and removing it after it expires, is the
+//! out. An app that tells people ahead of time which selections go to the background
+//! calls [`zip_files_within`] with its own, lower [`ZipInlineLimits`] so the answer
+//! matches. Serving that object to its owner, and removing it after it expires, is the
 //! app's job.
 //!
 //! ```rust,ignore
@@ -645,8 +647,8 @@ pub mod jobs;
 mod schemas;
 
 pub use crate::zip::{
-    zip_files, zip_object_key, SkipReason, ZipError, ZipOutput, ZipResult, ZIP_INLINE_MAX_BYTES,
-    ZIP_INLINE_MAX_FILES, ZIP_LINK_TTL_HOURS,
+    zip_files, zip_files_within, zip_object_key, SkipReason, ZipError, ZipInlineLimits, ZipOutput,
+    ZipResult, ZIP_INLINE_MAX_BYTES, ZIP_INLINE_MAX_FILES, ZIP_LINK_TTL_HOURS,
 };
 #[cfg(feature = "backend-local")]
 pub use backend::LocalDiskBlobStore;
