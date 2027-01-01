@@ -19,7 +19,10 @@ use async_trait::async_trait;
 use std::path::PathBuf;
 use thiserror::Error;
 use tokio::fs;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWriteExt};
+
+/// A reader over one stored object, from [`FileByteBackend::open_read`].
+pub type ObjectReader = Box<dyn AsyncRead + Send + Unpin>;
 
 pub use factory::{
     blob_store_from_env, blob_stores_from_env, BlobStoreConfigError, BlobStoreLayout,
@@ -162,6 +165,19 @@ pub trait FileByteBackend: Send + Sync {
     /// [`FileStoreError::Io`] for other read failures.
     async fn get(&self, key: &str) -> Result<Vec<u8>, FileStoreError>;
 
+    /// Open `key` for reading, to stream a large object without holding it in memory.
+    ///
+    /// The default reads the whole object with [`Self::get`] and reads from that
+    /// buffer; [`LocalDiskBlobStore`] streams from the file.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`].
+    async fn open_read(&self, key: &str) -> Result<ObjectReader, FileStoreError> {
+        let bytes = self.get(key).await?;
+        Ok(Box::new(std::io::Cursor::new(bytes)))
+    }
+
     /// Delete `key` if present (missing key is ok).
     ///
     /// # Errors
@@ -236,6 +252,19 @@ impl FileByteBackend for LocalDiskBlobStore {
         })
     }
 
+    async fn open_read(&self, key: &str) -> Result<ObjectReader, FileStoreError> {
+        let path = self.resolve(key)?;
+        let file = fs::File::open(&path).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                FileStoreError::NotFound
+            } else {
+                tracing::warn!(backend = "local", outcome = "open", error = %e);
+                FileStoreError::io(e)
+            }
+        })?;
+        Ok(Box::new(file))
+    }
+
     async fn delete(&self, key: &str) -> Result<(), FileStoreError> {
         let path = self.resolve(key)?;
         match fs::remove_file(&path).await {
@@ -273,6 +302,26 @@ mod tests {
         assert!(matches!(
             store.get("a.png").await.unwrap_err(),
             FileStoreError::NotFound
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn local_disk_open_read_streams_the_file_happy() {
+        use tokio::io::AsyncReadExt;
+        let (root, store) = temp_store();
+        store.put("z.zip", b"zip bytes").await.unwrap();
+        let mut reader = store.open_read("z.zip").await.unwrap();
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).await.unwrap();
+        assert_eq!(out, b"zip bytes");
+        assert!(matches!(
+            store.open_read("missing.zip").await.err(),
+            Some(FileStoreError::NotFound)
+        ));
+        assert!(matches!(
+            store.open_read("../x.zip").await.err(),
+            Some(FileStoreError::InvalidKey)
         ));
         let _ = std::fs::remove_dir_all(root);
     }

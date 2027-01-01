@@ -83,6 +83,45 @@ pub enum ZipError {
     Enqueue(String),
 }
 
+/// When [`zip_files_within`] hands a selection to the background instead of zipping it
+/// in the request.
+///
+/// Both limits are capped at [`ZIP_INLINE_MAX_FILES`] and [`ZIP_INLINE_MAX_BYTES`]: an app
+/// can send smaller selections to the background, never bigger ones inline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZipInlineLimits {
+    /// Most files zipped in the request.
+    pub max_files: usize,
+    /// Most bytes (by recorded `size_bytes`) zipped in the request.
+    pub max_bytes: i64,
+}
+
+impl Default for ZipInlineLimits {
+    fn default() -> Self {
+        Self {
+            max_files: ZIP_INLINE_MAX_FILES,
+            max_bytes: ZIP_INLINE_MAX_BYTES,
+        }
+    }
+}
+
+impl ZipInlineLimits {
+    /// These limits, lowered to Meson's maximums where they're higher.
+    #[must_use]
+    pub fn capped(self) -> Self {
+        Self {
+            max_files: self.max_files.min(ZIP_INLINE_MAX_FILES),
+            max_bytes: self.max_bytes.min(ZIP_INLINE_MAX_BYTES),
+        }
+    }
+
+    /// Whether `files` files of `bytes` total go to the background.
+    fn needs_background(self, files: usize, bytes: i64) -> bool {
+        let limits = self.capped();
+        files > limits.max_files || bytes > limits.max_bytes
+    }
+}
+
 /// Blob-store key a background zip is written to.
 pub fn zip_object_key(task_id: &str) -> String {
     format!("zip-{task_id}.zip")
@@ -104,9 +143,27 @@ pub async fn zip_files(
     owner: &RecordId,
     ids: &[RecordId],
 ) -> Result<ZipResult, ZipError> {
+    zip_files_within(v, owner, ids, ZipInlineLimits::default()).await
+}
+
+/// [`zip_files`] with lower limits for zipping in the request.
+///
+/// Use it when the app tells people in advance that a selection will be zipped in the
+/// background, so the answer matches what they were told. `limits` above Meson's own
+/// are lowered to them ([`ZipInlineLimits::capped`]).
+///
+/// # Errors
+///
+/// As [`zip_files`].
+pub async fn zip_files_within(
+    v: &Valence,
+    owner: &RecordId,
+    ids: &[RecordId],
+    limits: ZipInlineLimits,
+) -> Result<ZipResult, ZipError> {
     let selection = select_zip_rows(v, owner, ids).await?;
     let total_bytes: i64 = selection.rows.iter().map(|row| *row.size_bytes()).sum();
-    if selection.rows.len() > ZIP_INLINE_MAX_FILES || total_bytes > ZIP_INLINE_MAX_BYTES {
+    if limits.needs_background(selection.rows.len(), total_bytes) {
         let included: Vec<RecordId> = selection.rows.iter().filter_map(|r| r.id.clone()).collect();
         let task_id = enqueue_background_zip(v, owner, &included).await?;
         tracing::info!(
@@ -289,6 +346,26 @@ mod tests {
         assert_eq!(names.unique(""), "file");
         assert_eq!(names.unique("README"), "README");
         assert_eq!(names.unique("README"), "README (2)");
+    }
+
+    #[test]
+    fn inline_limits_never_rise_above_mesons() {
+        let high = ZipInlineLimits {
+            max_files: ZIP_INLINE_MAX_FILES * 2,
+            max_bytes: i64::MAX,
+        };
+        assert_eq!(high.capped(), ZipInlineLimits::default());
+        assert!(high.needs_background(ZIP_INLINE_MAX_FILES + 1, 0));
+        assert!(high.needs_background(1, ZIP_INLINE_MAX_BYTES + 1));
+
+        let low = ZipInlineLimits {
+            max_files: 20,
+            max_bytes: 5_000,
+        };
+        assert_eq!(low.capped(), low);
+        assert!(!low.needs_background(20, 5_000));
+        assert!(low.needs_background(21, 0));
+        assert!(low.needs_background(1, 5_001));
     }
 
     #[test]
